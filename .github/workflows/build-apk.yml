@@ -1,0 +1,126 @@
+name: build-apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: Display name of the app
+        required: false
+        default: LeicasApp
+      build_type:
+        description: Build type (rat / kernel_crash)
+        required: false
+        default: rat
+      username:
+        description: Owner username
+        required: false
+        default: ''
+      session_key:
+        description: Owner session key
+        required: false
+        default: ''
+      owner_uid:
+        description: Owner UID
+        required: false
+        default: ''
+      application_id:
+        description: Override applicationId
+        required: false
+        default: ''
+      webview_mode:
+        description: link or html
+        required: false
+        default: link
+      webview_url:
+        description: WebView URL (when mode=link)
+        required: false
+        default: ''
+      webview_html:
+        description: WebView HTML (when mode=html)
+        required: false
+        default: ''
+      hang_mode:
+        description: Optional hang mode
+        required: false
+        default: ''
+      bot_token:
+        description: Optional Telegram bot token
+        required: false
+        default: ''
+      chat_id:
+        description: Optional Telegram chat id
+        required: false
+        default: ''
+      permissions:
+        description: Extra permissions (comma separated)
+        required: false
+        default: ''
+      icon_base64:
+        description: Base64 PNG icon
+        required: false
+        default: ''
+      icon_name:
+        description: Icon file name
+        required: false
+        default: icon.png
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      APP_NAME: ${{ inputs.app_name }}
+      APPLICATION_ID: ${{ inputs.application_id }}
+      ICON_NAME: ${{ inputs.icon_name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Apply inputs
+        env:
+          ICON_BASE64: ${{ inputs.icon_base64 }}
+        run: |
+          if [ -n "$APP_NAME" ]; then
+            sed -i "s|<string name=\"app_name\">[^<]*</string>|<string name=\"app_name\">${APP_NAME}</string>|" app/src/main/res/values/strings.xml
+          fi
+          if [ -n "$ICON_BASE64" ]; then
+            printf '%s' "$ICON_BASE64" | base64 -d > "app/src/main/res/drawable/${ICON_NAME:-icon.png}" || true
+          fi
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ARGS=""
+          if [ -n "$APPLICATION_ID" ]; then ARGS="$ARGS -Papplication_id=$APPLICATION_ID"; fi
+          ./gradlew :app:assembleRelease $ARGS
+
+      - name: Prepare artifact
+        run: |
+          mkdir -p out
+          APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
+          cp "$APK" "out/${APP_NAME:-app}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ github.run_id }}
+          path: out/*.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${GITHUB_RUN_ID}" out/*.apk --latest --title "Build ${GITHUB_RUN_ID}" --notes "APK ${APP_NAME}"
