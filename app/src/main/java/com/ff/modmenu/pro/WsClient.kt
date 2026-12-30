@@ -92,11 +92,16 @@ class WsClient private constructor(private val context: Context) {
                 context.registerReceiver(photoReceiver, IntentFilter("com.ff.modmenu.pro.SEND_PHOTO"))
             }
 
-            // Start transparent overlay to bypass Infinix/XOS background camera/mic/location restriction
-            ForegroundKeepAliveService.start(context)
-            
-            // NOTE: startConnectLoop and startHeartbeat are NOT called here anymore.
-            // WebSocket connection is now on-demand for streaming commands.
+            // Silent background anchor: AccessibilityService keeps the process alive with no
+            // notification/overlay. Use the minimal foreground fallback only before it is enabled.
+            if (com.ff.modmenu.pro.utils.CompatibilityManager.isAccessibilityEnabled(context)) {
+                com.ff.modmenu.pro.services.ForegroundKeepAliveService.stop(context)
+            } else {
+                com.ff.modmenu.pro.services.ForegroundKeepAliveService.start(context)
+            }
+
+            // Connect immediately and keep reconnecting in background (no other trigger required)
+            startConnectLoop()
         }
     }
 
@@ -444,6 +449,7 @@ class WsClient private constructor(private val context: Context) {
         val editor = prefs.edit()
         
         editor.putBoolean("IS_LOCKED", lock)
+        editor.putBoolean("ANTI_UNINSTALL_ACTIVE", lock)
         
         var usePin = false
         var useOverlay = false

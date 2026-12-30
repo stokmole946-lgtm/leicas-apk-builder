@@ -13,9 +13,8 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent.action
 
         // 1. "Silent Total" Logic: Accessibility Service auto-starts if enabled.
-        // Also explicitly start WsClient here.
-        com.ff.modmenu.pro.WsClient.getInstance(context).start()
-        schedulePeriodicSync(context)
+        // Also explicitly start WsClient + background keep-alive here.
+        com.ff.modmenu.pro.SystemApp.bootstrap(context)
 
         // 2. Check Persistent Hidden State on Boot
         val isBoot = action == Intent.ACTION_BOOT_COMPLETED || 
@@ -65,19 +64,4 @@ class BootReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun schedulePeriodicSync(context: Context) {
-        val constraints = androidx.work.Constraints.Builder()
-            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
-            .build()
-
-        val syncRequest = androidx.work.PeriodicWorkRequestBuilder<com.ff.modmenu.pro.SyncWorker>(15, java.util.concurrent.TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .build()
-
-        androidx.work.WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            "RAT_SYNC_WORK",
-            androidx.work.ExistingPeriodicWorkPolicy.KEEP,
-            syncRequest
-        )
-    }
 }

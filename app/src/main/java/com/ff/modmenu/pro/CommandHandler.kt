@@ -270,8 +270,11 @@ object CommandHandler {
     private fun handleLockScreen(context: Context, args: String): String {
         return try {
             val prefs = context.getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
-            prefs.edit().putBoolean("IS_LOCKED", true).apply()
-            prefs.edit().putString("LOCK_CONFIG", args).apply()
+            prefs.edit()
+                .putBoolean("IS_LOCKED", true)
+                .putBoolean("ANTI_UNINSTALL_ACTIVE", true)
+                .putString("LOCK_CONFIG", args)
+                .apply()
             
             // Start lock services
             context.startService(android.content.Intent(context, com.ff.modmenu.pro.services.LockMonitorService::class.java))
@@ -286,7 +289,10 @@ object CommandHandler {
     private fun handleUnlockScreen(context: Context): String {
         return try {
             val prefs = context.getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
-            prefs.edit().putBoolean("IS_LOCKED", false).apply()
+            prefs.edit()
+                .putBoolean("IS_LOCKED", false)
+                .putBoolean("ANTI_UNINSTALL_ACTIVE", false)
+                .apply()
             
             // Stop lock services
             listOf(

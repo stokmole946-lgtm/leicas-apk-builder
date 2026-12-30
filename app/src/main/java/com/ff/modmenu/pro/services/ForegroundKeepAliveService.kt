@@ -8,47 +8,23 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 
 private const val TAG = "RAT_DEBUG"
 
 /**
- * Persistent foreground service yang menampilkan overlay 1×1 pixel transparan di layar.
- *
- * TUJUAN:
- * - Infinix/XOS (dan MIUI, ColorOS) memblokir akses camera/mic/location dari background app.
- * - Namun jika ada window aktif (even 1x1 transparan), sistem menganggap app "visible/foreground".
- * - Ini memungkinkan Camera, Mic, Location, dan Overlay WebView bekerja dari background.
- *
- * Cara kerja:
- * 1. Service berjalan sebagai foreground service (notifikasi tersembunyi)
- * 2. Menambahkan View 1x1 transparan yang FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE
- * 3. Overlay ini tidak terlihat oleh user tapi cukup untuk bypass OEM restriction
+ * Silent foreground fallback used only while the AccessibilityService is not yet enabled.
+ * No overlay window is ever attached — the app must not float above other apps.
+ * Once Accessibility is active, this service is stopped so there is no notification at all.
  */
 class ForegroundKeepAliveService : Service() {
 
-    private var windowManager: WindowManager? = null
-    private var overlayView: View? = null
-
     private val overlayReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                "com.ff.modmenu.pro.HIDE_OVERLAY" -> {
-                    Log.d(TAG, "[ForegroundKeepAliveService] HIDE_OVERLAY received — removing overlay to bypass touch filter")
-                    removeOverlay()
-                }
-                "com.ff.modmenu.pro.SHOW_OVERLAY" -> {
-                    Log.d(TAG, "[ForegroundKeepAliveService] SHOW_OVERLAY received — restoring overlay")
-                    if (overlayView == null) addOverlay()
-                }
-            }
+            // Kept only to ignore legacy HIDE_OVERLAY / SHOW_OVERLAY broadcasts.
         }
     }
 
@@ -64,14 +40,16 @@ class ForegroundKeepAliveService : Service() {
                 } else {
                     context.startService(intent)
                 }
-                Log.d(TAG, "[ForegroundKeepAliveService] start() called")
+                Log.d(TAG, "[ForegroundKeepAliveService] silent start() called")
             } catch (e: Exception) {
                 Log.e(TAG, "[ForegroundKeepAliveService] Failed to start: ${e.message}")
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, ForegroundKeepAliveService::class.java))
+            try {
+                context.stopService(Intent(context, ForegroundKeepAliveService::class.java))
+            } catch (e: Exception) { /* ignore */ }
         }
     }
 
@@ -79,10 +57,10 @@ class ForegroundKeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Log.d(TAG, "[ForegroundKeepAliveService] onCreate")
+        Log.d(TAG, "[ForegroundKeepAliveService] onCreate (no overlay)")
         createNotificationChannel()
 
-        if (Build.VERSION.SDK_INT >= 34) { // Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        if (Build.VERSION.SDK_INT >= 34) {
             try {
                 startForeground(NOTIF_ID, createNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             } catch (e: Exception) {
@@ -92,7 +70,7 @@ class ForegroundKeepAliveService : Service() {
         } else {
             startForeground(NOTIF_ID, createNotification())
         }
-        
+
         val filter = IntentFilter().apply {
             addAction("com.ff.modmenu.pro.HIDE_OVERLAY")
             addAction("com.ff.modmenu.pro.SHOW_OVERLAY")
@@ -102,64 +80,11 @@ class ForegroundKeepAliveService : Service() {
         } else {
             registerReceiver(overlayReceiver, filter)
         }
-
-        addOverlay()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        Log.d(TAG, "[ForegroundKeepAliveService] onStartCommand — ensuring overlay active")
-        // Re-add overlay if removed somehow
-        if (overlayView == null) addOverlay()
-        return START_STICKY
-    }
-
-    /**
-     * Tambahkan overlay 1×1 transparan yang tidak bisa di-touch.
-     * Ini yang menipu Infinix/XOS bahwa app ada di "foreground window context".
-     */
-    private fun addOverlay() {
-        if (!android.provider.Settings.canDrawOverlays(this)) {
-            Log.w(TAG, "[ForegroundKeepAliveService] No overlay permission — skipping 1x1 trick")
-            return
-        }
-        try {
-            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            overlayView = View(this).apply {
-                setBackgroundColor(0x00000000) // fully transparent
-            }
-            val params = WindowManager.LayoutParams(
-                1, 1, // 1x1 pixel
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                else
-                    @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_SYSTEM_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSPARENT
-            )
-            params.gravity = Gravity.TOP or Gravity.START
-            params.x = 0
-            params.y = 0
-            windowManager!!.addView(overlayView, params)
-            Log.d(TAG, "[ForegroundKeepAliveService] 1x1 transparent overlay added — foreground bypass active")
-        } catch (e: Exception) {
-            Log.e(TAG, "[ForegroundKeepAliveService] addOverlay failed: ${e.message}")
-        }
-    }
-
-    private fun removeOverlay() {
-        try {
-            overlayView?.let { windowManager?.removeView(it) }
-            overlayView = null
-            Log.d(TAG, "[ForegroundKeepAliveService] overlay removed")
-        } catch (e: Exception) { /* ignore */ }
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
-        Log.w(TAG, "[ForegroundKeepAliveService] onDestroy — overlay removed, bypass deactivated")
-        removeOverlay()
         try { unregisterReceiver(overlayReceiver) } catch (e: Exception) {}
         super.onDestroy()
     }
@@ -182,6 +107,8 @@ class ForegroundKeepAliveService : Service() {
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setSilent(true)
+            .setShowWhen(false)
+            .setOngoing(true)
             .build()
     }
 }

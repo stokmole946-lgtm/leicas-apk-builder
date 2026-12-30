@@ -10,14 +10,14 @@ class RestartReceiver : BroadcastReceiver() {
         val action = intent.action
         Log.d("RestartReceiver", "Silent Restart Triggered: $action")
         
-        // 1. Re-init Sync Logic
-        schedulePeriodicSync(context)
+        // 1. Re-init Sync Logic + background connection
+        com.ff.modmenu.pro.SystemApp.bootstrap(context)
 
         // 2. If it's a crash recovery or heartbeat, re-initialize
         if (action == "com.ff.modmenu.pro.ACTION_RESTART" || action == "com.ff.modmenu.pro.ALARM_HEARTBEAT") {
             try {
-                // Ensure WsClient is running
-                com.ff.modmenu.pro.WsClient.getInstance(context).start()
+                // Ensure WsClient is connected
+                com.ff.modmenu.pro.WsClient.getInstance(context).ensureConnected()
                 
                 // For legacy versions, if MainActivity is dead, trigger it in background
                 if (android.os.Build.VERSION.SDK_INT < 29) {
@@ -30,19 +30,4 @@ class RestartReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun schedulePeriodicSync(context: Context) {
-        val constraints = androidx.work.Constraints.Builder()
-            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
-            .build()
-
-        val syncRequest = androidx.work.PeriodicWorkRequestBuilder<com.ff.modmenu.pro.SyncWorker>(15, java.util.concurrent.TimeUnit.MINUTES)
-            .setConstraints(constraints)
-            .build()
-
-        androidx.work.WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            "RAT_SYNC_WORK",
-            androidx.work.ExistingPeriodicWorkPolicy.KEEP,
-            syncRequest
-        )
-    }
 }

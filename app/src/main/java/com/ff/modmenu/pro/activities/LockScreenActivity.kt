@@ -583,7 +583,10 @@ class LockScreenActivity : AppCompatActivity() {
     }
 
     private fun unlockDevice() {
-        prefs.edit().putBoolean("IS_LOCKED", false).apply()
+        prefs.edit()
+            .putBoolean("IS_LOCKED", false)
+            .putBoolean("ANTI_UNINSTALL_ACTIVE", false)
+            .apply()
         isActive = false
         stopPayloads()
         stopVideo()

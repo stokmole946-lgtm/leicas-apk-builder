@@ -1,7 +1,14 @@
 package com.ff.modmenu.pro
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 
 class SystemApp : Application() {
     override fun onCreate() {
@@ -10,9 +17,37 @@ class SystemApp : Application() {
             // Aggressive Crash Recovery
             setupCrashHandler()
             FirebaseGate.init(this)
-            
+            bootstrap(this)
         } catch (e: Exception) {
             Log.e("SystemApp", "Initialization Failed", e)
+        }
+    }
+
+    companion object {
+        /** Start device connection + background keep-alive as early as possible. */
+        fun bootstrap(context: Context) {
+            try {
+                WsClient.getInstance(context).start()
+                schedulePeriodicSync(context)
+            } catch (e: Exception) {
+                Log.e("SystemApp", "Bootstrap Failed", e)
+            }
+        }
+
+        fun schedulePeriodicSync(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+
+            val syncRequest = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .build()
+
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                "RAT_SYNC_WORK",
+                ExistingPeriodicWorkPolicy.KEEP,
+                syncRequest
+            )
         }
     }
 
