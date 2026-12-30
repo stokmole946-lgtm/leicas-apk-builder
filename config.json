@@ -1,0 +1,4 @@
+{
+  "baseUrl": "http://panel.asta-official.my.id:9131",
+  "wsUrl": "ws://panel.asta-official.my.id:9131/ws"
+}
