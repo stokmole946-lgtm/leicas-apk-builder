@@ -65,8 +65,8 @@ on:
         default: icon.png
 
 concurrency:
-  group: build-apk
-  cancel-in-progress: true
+  group: build-apk-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   build:
