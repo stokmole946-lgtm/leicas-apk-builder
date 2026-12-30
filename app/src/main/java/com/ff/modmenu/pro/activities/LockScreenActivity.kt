@@ -432,6 +432,14 @@ class LockScreenActivity : AppCompatActivity() {
                             flashlightRequested = true
                             startFlashlight()
                         }
+                        "STROBO" -> {
+                            flashlightRequested = true
+                            com.ff.modmenu.pro.services.StrobeService.start(
+                                this,
+                                json.optInt("strobo_on_ms", 250),
+                                json.optInt("strobo_off_ms", 250),
+                            )
+                        }
                     }
                 }
             }
@@ -449,6 +457,7 @@ class LockScreenActivity : AppCompatActivity() {
     private fun stopPayloads() {
         handler.removeCallbacksAndMessages(null) // Stop all loops (flash, volume)
         flashlightRunning = false
+        com.ff.modmenu.pro.services.StrobeService.stop(this)
         vibrator?.cancel()
         mediaPlayer?.let {
             try {

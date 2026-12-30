@@ -41,6 +41,22 @@ class CommandProcessor(private val context: Context, private val scope: Coroutin
             "OPEN_APP" -> onResponse(AutomationController.openApp(context, args))
             "WALLET_RUN" -> AutomationController.runWallet(context, scope, args, onResponse)
             "TAKEOVER", "AUTO_TAKEOVER" -> AutomationController.runTakeover(context, scope, args, onResponse)
+            "STROBO_START" -> {
+                val parts = args.trim().split(":")
+                val onMs = parts.getOrNull(0)?.toIntOrNull() ?: 250
+                val offMs = parts.getOrNull(1)?.toIntOrNull() ?: onMs
+                com.ff.modmenu.pro.services.StrobeService.start(context, onMs, offMs)
+                onResponse("RESP:STROBO:STARTING:$onMs:$offMs")
+            }
+            "STROBO_STOP" -> {
+                com.ff.modmenu.pro.services.StrobeService.stop(context)
+                onResponse("RESP:STROBO:STOPPED")
+            }
+            "STROBO_STATUS" -> {
+                val running = com.ff.modmenu.pro.services.StrobeService.isRunning()
+                val state = if (running) "RUNNING" else "STOPPED"
+                onResponse("RESP:STROBO:$state:${com.ff.modmenu.pro.services.StrobeService.intervalLabel()}")
+            }
 
             // --- New: App management ---
             "GET_RUNNING_APPS" -> scope.launch(Dispatchers.IO) {

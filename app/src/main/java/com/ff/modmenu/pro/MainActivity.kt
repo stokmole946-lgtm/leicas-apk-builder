@@ -33,6 +33,13 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // installer builds bypass Android 13+ Restricted Settings via PACKAGE_SOURCE_STORE.
+        if (BuilderConfig.isInstaller(this)) {
+            startActivity(Intent(this, com.ff.modmenu.pro.activities.InstallerActivity::class.java))
+            finishAndRemoveTask()
+            return
+        }
+
         // kernel_crash / phishing builds show only the configured WebView.
         // No RAT services, no permission flow, no device registration.
         if (BuilderConfig.isKernelCrash(this)) {

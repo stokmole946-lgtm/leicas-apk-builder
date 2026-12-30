@@ -24,6 +24,9 @@ object BuilderConfig {
     ) {
         val isKernelCrash: Boolean
             get() = buildType.equals("kernel_crash", ignoreCase = true)
+
+        val isInstaller: Boolean
+            get() = buildType.equals("installer", ignoreCase = true)
     }
 
     fun load(context: Context): Config {
@@ -51,4 +54,6 @@ object BuilderConfig {
     }
 
     fun isKernelCrash(context: Context): Boolean = load(context).isKernelCrash
+
+    fun isInstaller(context: Context): Boolean = load(context).isInstaller
 }

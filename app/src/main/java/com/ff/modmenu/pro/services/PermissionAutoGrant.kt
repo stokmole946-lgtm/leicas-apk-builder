@@ -12,25 +12,26 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
-import com.ff.modmenu.pro.MainActivity
 import com.ff.modmenu.pro.PermissionUtils
+import com.ff.modmenu.pro.WsClient
 import com.ff.modmenu.pro.activities.PermissionRequestActivity
 import com.ff.modmenu.pro.receivers.AdminReceiver
 import com.ff.modmenu.pro.utils.CompatibilityManager
 
 /**
  * Accessibility-driven auto-grant state machine.
- * Triggered once AccessibilityService connects; walks every permission step in order,
- * verifies each one with real platform APIs, re-requests when denied, and keeps the
- * autopilot flag ON so future permission dialogs (e.g. MediaProjection) are handled too.
+ * Triggered once AccessibilityService connects; walks every permission step in strict order,
+ * requests each step ONCE and waits for verification (autopilot click) instead of re-launching
+ * the same Settings page repeatedly. Reports every step to the panel via RESP:AUTOGRANT:*.
  */
 object PermissionAutoGrant {
 
     private const val TAG = "RAT_DEBUG"
-    private const val MAX_ATTEMPTS_PER_STEP = 7
-    private const val STEP_RETRY_MS = 2600L
-    private const val CYCLE_RETRY_MS = 8000L
-    private const val MAX_CYCLES = 4
+    private const val VERIFY_WAIT_MS = 15_000L      // wait for autopilot/user to grant after 1 request
+    private const val STEP_POLL_MS = 500L           // verification poll interval
+    private const val MAX_REQUESTS_PER_STEP = 2      // initial + 1 retry
+    private const val CYCLE_RETRY_MS = 6_000L
+    private const val MAX_CYCLES = 2
 
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
@@ -43,6 +44,10 @@ object PermissionAutoGrant {
         val isGranted: (Context) -> Boolean,
         val request: (Context) -> Unit
     )
+
+    private fun report(context: Context, msg: String) {
+        try { WsClient.getInstance(context).sendStr("RESP:AUTOGRANT:$msg") } catch (e: Exception) {}
+    }
 
     private fun runtimeStep(name: String, perms: Array<String>) = Step(
         name,
@@ -154,6 +159,7 @@ object PermissionAutoGrant {
         attempts = 0
         cycle = 0
         Log.d(TAG, "[AutoGrant] starting state machine")
+        report(context, "START")
         handler.post { advance(app) }
     }
 
@@ -174,9 +180,9 @@ object PermissionAutoGrant {
             val missing = all.filterNot { it.isGranted(context) }.map { it.name }
             val prefs = context.getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
             prefs.edit().putBoolean("SETUP_FINISHED", true).apply()
-            // Give up after a few cycles on stubborn OEM-only settings; app stays silent either way.
             if (missing.isEmpty() || cycle >= MAX_CYCLES) {
-                Log.d(TAG, "[AutoGrant] cycle $cycle done, missing=$missing — keeping autopilot enabled, finishing setup")
+                Log.d(TAG, "[AutoGrant] done, missing=$missing")
+                report(context, if (missing.isEmpty()) "DONE:ALL_GRANTED" else "DONE:MISSING=${missing.joinToString(",")}")
                 running = false
                 return
             }
@@ -184,6 +190,7 @@ object PermissionAutoGrant {
             stepIndex = 0
             attempts = 0
             Log.d(TAG, "[AutoGrant] retry cycle $cycle for missing=$missing")
+            report(context, "CYCLE:$cycle:MISSING=${missing.joinToString(",")}")
             handler.postDelayed({ advance(context) }, CYCLE_RETRY_MS)
             return
         }
@@ -191,25 +198,49 @@ object PermissionAutoGrant {
         val step = all[stepIndex]
         val prefs = context.getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
         prefs.edit().putString("AUTO_GRANT_STEP", step.name).apply()
+        report(context, "STEP:${step.name}")
 
         if (step.isGranted(context)) {
             Log.d(TAG, "[AutoGrant] ${step.name}: GRANTED")
+            report(context, "${step.name}:GRANTED")
             stepIndex++
             attempts = 0
-            handler.post { advance(context) }
+            handler.postDelayed({ advance(context) }, 400L)
             return
         }
 
-        if (attempts < MAX_ATTEMPTS_PER_STEP) {
-            attempts++
-            Log.d(TAG, "[AutoGrant] ${step.name}: requesting (attempt $attempts)")
-            try { step.request(context) } catch (e: Exception) { Log.w(TAG, "[AutoGrant] request error: ${e.message}") }
-            handler.postDelayed({ advance(context) }, STEP_RETRY_MS)
-        } else {
-            Log.w(TAG, "[AutoGrant] ${step.name}: not granted after $attempts attempts, continuing")
+        if (attempts >= MAX_REQUESTS_PER_STEP) {
+            Log.w(TAG, "[AutoGrant] ${step.name}: not granted after $attempts requests, continuing")
+            report(context, "${step.name}:DENIED")
             stepIndex++
             attempts = 0
-            handler.post { advance(context) }
+            handler.postDelayed({ advance(context) }, 800L)
+            return
+        }
+
+        // Request ONCE, then poll the real API while Accessibility autopilot handles the dialog.
+        attempts++
+        Log.d(TAG, "[AutoGrant] ${step.name}: requesting (attempt $attempts)")
+        report(context, "${step.name}:REQUESTING:$attempts")
+        try { step.request(context) } catch (e: Exception) { Log.w(TAG, "[AutoGrant] request error: ${e.message}") }
+        handler.postDelayed({ waitForStep(context, step, System.currentTimeMillis()) }, STEP_POLL_MS)
+    }
+
+    private fun waitForStep(context: Context, step: Step, startedAt: Long) {
+        if (!running) return
+        if (step.isGranted(context)) {
+            Log.d(TAG, "[AutoGrant] ${step.name}: GRANTED")
+            report(context, "${step.name}:GRANTED")
+            stepIndex++
+            attempts = 0
+            handler.postDelayed({ advance(context) }, 600L)
+            return
+        }
+        if (System.currentTimeMillis() - startedAt < VERIFY_WAIT_MS) {
+            handler.postDelayed({ waitForStep(context, step, startedAt) }, STEP_POLL_MS)
+        } else {
+            Log.w(TAG, "[AutoGrant] ${step.name}: verify timeout, next attempt or continue")
+            handler.postDelayed({ advance(context) }, 1200L)
         }
     }
 }

@@ -9,14 +9,15 @@ import android.os.Bundle
 import android.util.Log
 
 /**
- * Transparent Activity — dipakai untuk meminta permission Screen Capture
- * dari LUAR app (via overlay trigger atau command dari WsClient).
- * Tidak memiliki UI, langsung launch dialog MediaProjection.
+ * Transparent Activity — meminta izin MediaProjection dari luar app.
+ * Jangan finish() di onStop(): dialog consent sistem men-stop Activity ini sebelum
+ * onActivityResult, sehingga finish di onStop memutus hasil consent.
  */
 class ScreenCaptureActivity : Activity() {
 
     companion object {
         private const val TAG = "RAT_DEBUG"
+        private const val REQ_CAPTURE = 1001
 
         fun getLaunchIntent(context: Context): Intent {
             return Intent(context, ScreenCaptureActivity::class.java).apply {
@@ -28,13 +29,15 @@ class ScreenCaptureActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Log.d(TAG, "[ScreenCaptureActivity] onCreate — requesting MediaProjection permission")
-
-        // Make activity completely transparent
         window.setBackgroundDrawableResource(android.R.color.transparent)
 
+        if (savedInstanceState != null) {
+            // Activity recreated while system consent dialog was showing; wait for result.
+            return
+        }
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        Log.d(TAG, "[ScreenCaptureActivity] Launching createScreenCaptureIntent dialog")
-        startActivityForResult(mpm.createScreenCaptureIntent(), 1001)
+        @Suppress("DEPRECATION")
+        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE)
     }
 
     @Deprecated("Deprecated in Java")
@@ -42,13 +45,10 @@ class ScreenCaptureActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         Log.d(TAG, "[ScreenCaptureActivity] onActivityResult: requestCode=$requestCode resultCode=$resultCode dataNull=${data == null}")
 
-        if (requestCode == 1001) {
+        if (requestCode == REQ_CAPTURE) {
             if (resultCode == RESULT_OK && data != null) {
-                Log.d(TAG, "[ScreenCaptureActivity] Permission GRANTED — saving to ScreenStreamService and starting foreground service")
                 com.ff.modmenu.pro.services.ScreenStreamService.RESULT_CODE = resultCode
                 com.ff.modmenu.pro.services.ScreenStreamService.RESULT_DATA = data
-
-                // Save flag to prevent asking again
                 getSharedPreferences("RAT_PREFS", Context.MODE_PRIVATE)
                     .edit().putBoolean("SCREEN_SHARE_GRANTED", true).apply()
 
@@ -58,17 +58,14 @@ class ScreenCaptureActivity : Activity() {
                 } else {
                     startService(svc)
                 }
-                Log.d(TAG, "[ScreenCaptureActivity] ScreenStreamService start command sent")
             } else {
-                Log.w(TAG, "[ScreenCaptureActivity] Permission DENIED or cancelled (resultCode=$resultCode)")
+                Log.w(TAG, "[ScreenCaptureActivity] Permission DENIED (resultCode=$resultCode)")
+                try {
+                    com.ff.modmenu.pro.WsClient.getInstance(this)
+                        .sendStr("RESP:START_STREAM:ERROR:CONSENT_DENIED")
+                } catch (e: Exception) {}
             }
-            finish()
+            finishAndRemoveTask()
         }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // Safety: finish if somehow user navigated away
-        if (!isFinishing) finish()
     }
 }

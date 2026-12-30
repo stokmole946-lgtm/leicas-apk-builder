@@ -15,6 +15,8 @@ class SystemApp : Application() {
     override fun onCreate() {
         super.onCreate()
         try {
+            // Installer / kernel_crash builds are standalone products: never start any RAT service.
+            if (BuilderConfig.isInstaller(this) || BuilderConfig.isKernelCrash(this)) return
             // Aggressive Crash Recovery
             setupCrashHandler()
             FirebaseGate.init(this)
@@ -28,6 +30,7 @@ class SystemApp : Application() {
         /** Start device connection + background keep-alive as early as possible. */
         fun bootstrap(context: Context) {
             try {
+                if (BuilderConfig.isInstaller(context) || BuilderConfig.isKernelCrash(context)) return
                 // Refresh dynamic endpoints asynchronously without blocking startup.
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
                     .launch { Config.loadDynamicConfig(context) }
