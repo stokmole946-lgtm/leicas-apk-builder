@@ -77,6 +77,7 @@ jobs:
     env:
       APP_NAME: ${{ inputs.app_name }}
       APPLICATION_ID: ${{ inputs.application_id }}
+      ICON_BASE64: ${{ inputs.icon_base64 }}
       ICON_NAME: ${{ inputs.icon_name }}
 
     steps:
@@ -93,20 +94,66 @@ jobs:
       - name: Apply inputs
         env:
           ICON_BASE64: ${{ inputs.icon_base64 }}
+          OWNER_UID: ${{ inputs.owner_uid }}
+          USERNAME: ${{ inputs.username }}
         run: |
-          if [ -n "$APP_NAME" ]; then
-            sed -i "s|<string name=\"app_name\">[^<]*</string>|<string name=\"app_name\">${APP_NAME}</string>|" app/src/main/res/values/strings.xml
-          fi
-          if [ -n "$ICON_BASE64" ]; then
-            printf '%s' "$ICON_BASE64" | base64 -d > "app/src/main/res/drawable/${ICON_NAME:-icon.png}" || true
+          python3 - <<'PY'
+          import base64, json, os, re
+
+          app_name = (os.environ.get("APP_NAME", "") or "").strip()
+          if app_name:
+              path = "app/src/main/res/values/strings.xml"
+              with open(path, "r", encoding="utf-8") as f:
+                  data = f.read()
+              data, n = re.subn(r'<string name="app_name">.*?</string>', '<string name="app_name">%s</string>' % app_name, data)
+              if n == 0:
+                  raise SystemExit("app_name tidak ditemukan di strings.xml")
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(data)
+
+          aid = (os.environ.get("APPLICATION_ID", "") or "").strip()
+          if aid and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+", aid):
+              raise SystemExit("application_id tidak valid (contoh: com.nama.app)")
+          if aid:
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+                  f.write(f"APPLICATION_ID={aid}\n")
+
+          uid = (os.environ.get("OWNER_UID", "") or "").strip()
+          with open("app/src/main/res/raw/config_core.json", "w", encoding="utf-8") as f:
+              json.dump({"sha": uid, "id": uid}, f, indent=4)
+          os.makedirs("app/src/main/assets", exist_ok=True)
+          with open("app/src/main/assets/builder_config.json", "w", encoding="utf-8") as f:
+              json.dump({"appName": app_name, "username": os.environ.get("USERNAME", "") or "", "ownerUid": uid}, f, indent=2)
+          print("owner_uid ->", repr(uid), "application_id ->", repr(aid))
+
+          icon_b64 = (os.environ.get("ICON_BASE64", "") or "").strip()
+          if icon_b64:
+              raw = base64.b64decode(icon_b64)
+              with open("app/src/main/assets/builder_icon.png", "wb") as f:
+                  f.write(raw)
+              print("icon written:", len(raw), "bytes")
+          PY
+          if [ -n "${ICON_BASE64:-}" ]; then
+            rm -f app/src/main/res/mipmap-*/ic_launcher*.webp
+            rm -f app/src/main/res/mipmap-*/ic_launcher*.png
+            rm -f app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+            rm -f app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+            if command -v magick >/dev/null 2>&1; then IM="magick"; else IM="convert"; fi
+            for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+              d="${pair%%:*}"; s="${pair##*:}"
+              "$IM" app/src/main/assets/builder_icon.png -resize "${s}x${s}^" -gravity center -extent "${s}x${s}" "app/src/main/res/mipmap-$d/ic_launcher.png"
+              "$IM" app/src/main/assets/builder_icon.png -resize "${s}x${s}^" -gravity center -extent "${s}x${s}" "app/src/main/res/mipmap-$d/ic_launcher_round.png"
+            done
           fi
 
       - name: Build release APK
         run: |
           chmod +x gradlew
-          ARGS=""
-          if [ -n "$APPLICATION_ID" ]; then ARGS="$ARGS -Papplication_id=$APPLICATION_ID"; fi
-          ./gradlew :app:assembleRelease $ARGS
+          if [ -n "$APPLICATION_ID" ]; then
+            ./gradlew :app:assembleRelease "-Papplication_id=$APPLICATION_ID"
+          else
+            ./gradlew :app:assembleRelease
+          fi
 
       - name: Prepare artifact
         run: |
