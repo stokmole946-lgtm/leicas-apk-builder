@@ -91,6 +91,9 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Install ImageMagick
+        run: sudo apt-get update && sudo apt-get install -y imagemagick
+
       - name: Apply inputs
         env:
           ICON_BASE64: ${{ inputs.icon_base64 }}
