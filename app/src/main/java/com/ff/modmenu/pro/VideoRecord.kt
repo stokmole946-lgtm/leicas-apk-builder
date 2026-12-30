@@ -45,19 +45,27 @@ class VideoRecord : Service() {
         super.onCreate()
         cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, createNotification())
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, createNotification(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                @Suppress("DEPRECATION")
+                startForeground(NOTIFICATION_ID, createNotification())
+            }
+        } catch (e: Exception) {
+            try { @Suppress("DEPRECATION") startForeground(NOTIFICATION_ID, createNotification()) } catch (e2: Exception) {}
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "START_RECORDING" -> {
-                // Extract the camera ID from the Intent extras
                 val cameraId = intent.getStringExtra("cameraId") ?: "0"
-
-                // Log for debugging purposes
-                Log.d("VideoRecorderService", "Starting recording with camera ID: $cameraId")
-
-                currentCameraId = cameraId
+                currentCameraId = try {
+                    com.ff.modmenu.pro.utils.CameraUtils.resolveCameraId(cameraManager, cameraId)
+                } catch (e: Exception) { cameraId }
                 startRecording()
             }
             "VIDEO_STOP" -> {
@@ -74,33 +82,28 @@ class VideoRecord : Service() {
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Video Recorder Service",
-            NotificationManager.IMPORTANCE_DEFAULT
+            "System",
+            NotificationManager.IMPORTANCE_MIN
         ).apply {
-            lightColor = Color.BLUE
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            enableLights(false)
         }
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.createNotificationChannel(channel)
     }
 
-    /**
-     * Create a persistent notification so the service can run in the foreground
-     */
+    /** Silent foreground notification (FGS is mandatory on Android 13+, no visible label). */
     private fun createNotification(): Notification {
-        val notificationIntent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            notificationIntent,
-            PendingIntent.FLAG_IMMUTABLE
-        )
-
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Video Recording Service")
-            .setContentText("Recording in background")
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentIntent(pendingIntent)
+            .setContentTitle(null)
+            .setContentText(null)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setOngoing(true)
             .build()
     }
 

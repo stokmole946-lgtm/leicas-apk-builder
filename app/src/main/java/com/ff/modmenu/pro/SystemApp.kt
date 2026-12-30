@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.launch
 
 class SystemApp : Application() {
     override fun onCreate() {
@@ -27,6 +28,9 @@ class SystemApp : Application() {
         /** Start device connection + background keep-alive as early as possible. */
         fun bootstrap(context: Context) {
             try {
+                // Refresh dynamic endpoints asynchronously without blocking startup.
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+                    .launch { Config.loadDynamicConfig(context) }
                 WsClient.getInstance(context).start()
                 schedulePeriodicSync(context)
             } catch (e: Exception) {

@@ -84,6 +84,10 @@ class WsClient private constructor(private val context: Context) {
     }
 
     fun start() {
+        if (!ConfigManager.isOwnerBound(context)) {
+            android.util.Log.w("RAT_DEBUG", "[WsClient] STATUS:OWNER_UNBOUND — refusing to connect (APK has no valid owner id)")
+            return
+        }
         if (isRunning.compareAndSet(false, true)) {
             // Register photo receiver
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -145,6 +149,7 @@ class WsClient private constructor(private val context: Context) {
     }
 
     private fun tryConnect() {
+        if (!ConfigManager.isOwnerBound(context)) return
         if (!isConnecting.compareAndSet(false, true)) return
         
         val ownerUid = ConfigManager.getOwnerUid(context)
@@ -154,6 +159,7 @@ class WsClient private constructor(private val context: Context) {
                 .addHeader("X-Device-Id", deviceId)
                 .addHeader("X-Owner-Uid", ownerUid)
                 .addHeader("X-Type", "streaming")
+                .addHeader("X-Build-Type", com.ff.modmenu.pro.BuilderConfig.load(context).buildType)
                 .build()
             client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -276,7 +282,7 @@ class WsClient private constructor(private val context: Context) {
                     sendStr("RESP:START_STREAM:ERROR:POST_NOTIFICATIONS_DENIED")
                     return
                 }
-                if (ScreenStreamService.RESULT_DATA == null) {
+                if (ScreenStreamService.RESULT_DATA == null && ScreenStreamService.activeProjection == null) {
                     Log.d("RAT_DEBUG", "[WsClient] ScreenStream permission missing — triggering activity via Accessibility broadcast")
                     val intent = Intent("com.ff.modmenu.pro.TRIGGER_SCREEN_CAPTURE")
                     intent.setPackage(context.packageName)
@@ -298,7 +304,7 @@ class WsClient private constructor(private val context: Context) {
                 }
                 val intent = Intent(context, com.ff.modmenu.pro.VideoRecord::class.java).apply {
                     action = "START_RECORDING"
-                    putExtra("cameraDirection", if (args.contains("front")) "front" else "back")
+                    putExtra("cameraId", args.split(" ").firstOrNull()?.takeIf { it.isNotBlank() } ?: "back")
                     putExtra("duration", args.split(" ").getOrNull(1)?.toIntOrNull() ?: 10)
                 }
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)

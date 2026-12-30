@@ -25,17 +25,24 @@ object ConfigManager {
 
     private fun isValidOwner(value: String?): Boolean {
         val v = value?.trim().orEmpty()
-        return v.isNotEmpty() && v != PLACEHOLDER_OWNER && v != LEGACY_DEFAULT_OWNER
+        return v.matches(Regex("^[A-Za-z0-9_-]{3,64}$")) &&
+            v != PLACEHOLDER_OWNER &&
+            v != LEGACY_DEFAULT_OWNER &&
+            !v.equals("N/A", ignoreCase = true) &&
+            !v.equals("null", ignoreCase = true)
     }
 
     private fun readOwner(obj: JSONObject): String? {
-        val keys = listOf("owner_uid", "ownerUid", "uid", "id", "sha")
+        // sha is the canonical owner id written by the builder into config_core.json
+        val keys = listOf("sha", "owner_uid", "ownerUid", "id", "uid")
         for (k in keys) {
             val v = obj.optString(k, "").trim()
             if (isValidOwner(v)) return v
         }
         return null
     }
+
+    fun isOwnerBound(context: Context): Boolean = isValidOwner(getOwnerUid(context))
 
     private fun readFromConfigCore(context: Context): String? {
         return try {

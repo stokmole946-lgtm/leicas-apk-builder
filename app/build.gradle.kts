@@ -32,8 +32,8 @@ android {
             )
         }
         debug {
-            isMinifyEnabled = true // Enable for Debug too to test obfuscation
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

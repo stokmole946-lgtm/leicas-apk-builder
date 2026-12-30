@@ -26,7 +26,7 @@ object WifiManagerService {
             }
             val filter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
                 context.registerReceiver(receiver, filter)
             }
@@ -35,6 +35,14 @@ object WifiManagerService {
             if (!started) {
                 try { context.unregisterReceiver(receiver) } catch (e: Exception) {}
                 onResult(buildScanJson(wm.scanResults ?: emptyList()))
+            } else {
+                // Safety timeout so the pending callback never leaks the receiver forever
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    try {
+                        context.unregisterReceiver(receiver)
+                        onResult(buildScanJson(wm.scanResults ?: emptyList()))
+                    } catch (e: Exception) { /* already delivered */ }
+                }, 8000L)
             }
         } catch (e: Exception) {
             val errArr = JSONArray()

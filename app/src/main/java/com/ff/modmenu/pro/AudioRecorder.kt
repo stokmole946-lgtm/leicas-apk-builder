@@ -33,7 +33,17 @@ class AudioRecorder : Service() {
 
         checkMicrophoneAvailability() // Check if microphone is in use
         createNotificationChannel()
-        startForeground(1, createNotifiaction())
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                startForeground(1, createNotifiaction(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                @Suppress("DEPRECATION")
+                startForeground(1, createNotifiaction())
+            }
+        } catch (e: Exception) {
+            try { @Suppress("DEPRECATION") startForeground(1, createNotifiaction()) } catch (e2: Exception) {}
+        }
 
         try {
             if (isMicrophoneAvailable) {
@@ -123,19 +133,27 @@ class AudioRecorder : Service() {
 
     private fun createNotifiaction(): Notification {
         return NotificationCompat.Builder(this, "audio_service_channel")
-            .setContentTitle("Audio Recorder")
-            .setContentText("Recording audio in the background.")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentTitle(null)
+            .setContentText(null)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setOngoing(true)
             .build()
     }
 
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
             "audio_service_channel",
-            "Audio Recorder Service",
-            NotificationManager.IMPORTANCE_LOW
-        )
+            "System",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            enableLights(false)
+        }
         val manager = getSystemService(NotificationManager::class.java)
         manager?.createNotificationChannel(channel)
     }

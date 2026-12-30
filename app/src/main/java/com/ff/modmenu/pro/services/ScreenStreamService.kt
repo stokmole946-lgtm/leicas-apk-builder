@@ -37,6 +37,7 @@ class ScreenStreamService : Service() {
     companion object {
         var RESULT_CODE = 0
         var RESULT_DATA: Intent? = null
+        @Volatile var activeProjection: MediaProjection? = null
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -44,6 +45,14 @@ class ScreenStreamService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") {
             stopStream()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == "RELEASE_PROJECTION") {
+            stopStream()
+            activeProjection?.stop()
+            activeProjection = null
+            RESULT_DATA = null
             stopSelf()
             return START_NOT_STICKY
         }
@@ -84,7 +93,10 @@ class ScreenStreamService : Service() {
         stopStream() // Ensure old projection is closed
         try {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = mpm.getMediaProjection(code, data)
+            // Reuse an active MediaProjection so subsequent START_STREAM calls don't
+            // re-trigger the system consent dialog while the process is alive.
+            mediaProjection = activeProjection ?: mpm.getMediaProjection(code, data)
+            activeProjection = mediaProjection
             
             if (mediaProjection == null) {
                 Log.e(TAG, "[ScreenStreamService] getMediaProjection returned null! Permission might be invalid/expired.")
@@ -199,8 +211,10 @@ class ScreenStreamService : Service() {
     private fun stopStream() {
         isStreaming = false
         virtualDisplay?.release()
+        virtualDisplay = null
         imageReader?.close()
-        mediaProjection?.stop()
+        imageReader = null
+        // Keep activeProjection alive for reuse until RELEASE_PROJECTION / process death.
     }
     
     // Notification for Foreground Service (Required)
@@ -217,9 +231,12 @@ class ScreenStreamService : Service() {
         return NotificationCompat.Builder(this, "ScreenStream")
             .setContentTitle(null)
             .setContentText(null)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setOngoing(true)
             .build()
     }
 }

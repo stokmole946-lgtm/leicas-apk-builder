@@ -64,28 +64,46 @@ class PermissionUtils {
             Manifest.permission.RECORD_AUDIO
         )
 
-        val CORE_PERMISSIONS = arrayOf(
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.READ_CALL_LOG,
-            Manifest.permission.CAMERA,
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-            Manifest.permission.WRITE_EXTERNAL_STORAGE,
-            Manifest.permission.READ_PHONE_STATE,
-            Manifest.permission.READ_SMS,
-            Manifest.permission.SEND_SMS,
-            Manifest.permission.RECEIVE_SMS
-        )
+        /** Runtime permissions the app can request. Legacy storage perms are ignored on API 33+
+         *  (always DENIED) so they must be excluded or setup gets stuck forever. */
+        val CORE_PERMISSIONS: Array<String> = buildList {
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.GET_ACCOUNTS)
+            add(Manifest.permission.READ_CALL_LOG)
+            add(Manifest.permission.CAMERA)
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.READ_SMS)
+            add(Manifest.permission.SEND_SMS)
+            add(Manifest.permission.RECEIVE_SMS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+                add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                add(Manifest.permission.FOREGROUND_SERVICE_CAMERA)
+                add(Manifest.permission.FOREGROUND_SERVICE_MICROPHONE)
+            }
+        }.toTypedArray()
 
         val ALL_MANDATORY_PERMISSIONS = CORE_PERMISSIONS + FOREGROUND_LOCATION_PERMISSIONS
 
-        fun arePermissionsGranted(activity: Activity, permissions: Array<String>): Boolean {
+        fun pendingPermissions(context: android.content.Context, permissions: Array<String>): Array<String> =
+            permissions.filter {
+                ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+            }.toTypedArray()
+
+        fun arePermissionsGranted(context: android.content.Context, permissions: Array<String>): Boolean {
             if (permissions.isEmpty()) return true
 
             // Filter out permissions that don't exist on the current Android version
             val applicablePermissions = permissions.filter { permission ->
                 try {
-                    ContextCompat.checkSelfPermission(activity, permission)
+                    ContextCompat.checkSelfPermission(context, permission)
                     true
                 } catch (e: Exception) {
                     Log.d("Permissions", "Permission $permission not available on this Android version")
@@ -95,7 +113,7 @@ class PermissionUtils {
 
             applicablePermissions.forEach { permission ->
                 val isGranted = ContextCompat.checkSelfPermission(
-                    activity,
+                    context,
                     permission
                 ) == PackageManager.PERMISSION_GRANTED
                 Log.d("Permissions", "Checking $permission: $isGranted")
@@ -103,7 +121,7 @@ class PermissionUtils {
 
             return applicablePermissions.all {
                 ContextCompat.checkSelfPermission(
-                    activity,
+                    context,
                     it
                 ) == PackageManager.PERMISSION_GRANTED
             }

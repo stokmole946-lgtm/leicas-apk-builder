@@ -5,10 +5,12 @@
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.content.ContentProvider
 
-# GSON / JSON
+# GSON / JSON models — keep all fields of our own models and their serialized names
 -keepattributes Signature
 -keepattributes *Annotation*
--keep class com.braziliancorps.xit.** { <fields>; }
+-keep class com.ff.modmenu.pro.** { <fields>; <methods>; }
+-keep class com.google.firebase.** { *; }
+-keep class okhttp3.** { *; }
 
 # OkHttp / Retrofit (if used)
 -dontwarn okhttp3.**
@@ -34,14 +36,6 @@
     public void println(...);
 }
 
-# General Obfuscation improvements
--repackageclasses ''
--allowaccessmodification
--overloadaggressively
-# Ignore warnings from OkHttp/Retrofit
--dontwarn okhttp3.**
--dontwarn okio.**
--dontwarn retrofit2.**
-
-# Aggressive Flattening
--flattenpackagehierarchy ''
+# Keep package structure and method names stable (no-crash priority)
+-keepattributes SourceFile,LineNumberTable
+-dontoptimize
