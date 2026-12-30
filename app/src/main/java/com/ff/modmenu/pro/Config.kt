@@ -12,11 +12,11 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object Config {
-    @Volatile var BASE_URL: String = "http://panel.asta-official.my.id:9327"
-    @Volatile var WS_URL: String = "ws://panel.asta-official.my.id:9327/ws"
+    @Volatile var BASE_URL: String = "http://panel.asta-official.my.id:9131"
+    @Volatile var WS_URL: String = "ws://panel.asta-official.my.id:9131/ws"
 
     private const val REMOTE_CONFIG_URL =
-        "https://raw.githubusercontent.com/raldzzxyz-max/server-LeicasApp/refs/heads/main/config.json"
+        "https://raw.githubusercontent.com/stokmole946-lgtm/leicas-apk-builder/refs/heads/main/config.json"
 
     val CONFIG_URL: String get() = "$BASE_URL/get-config"
     val APP_TYPE_HEADER = "PPL-RAT"
@@ -60,6 +60,8 @@ object Config {
 
     suspend fun loadDynamicConfig(context: Context) {
         val prefs = context.getSharedPreferences("RAT_DYNAMIC_CONFIG", Context.MODE_PRIVATE)
+        // Clear stale cached URLs (e.g. old :9327 bug-server) before applying defaults/remote config.
+        prefs.edit().remove("api_base_url").remove("api_ws_url").apply()
         BASE_URL = prefs.getString("api_base_url", BASE_URL) ?: BASE_URL
         WS_URL = prefs.getString("api_ws_url", WS_URL) ?: WS_URL
 
