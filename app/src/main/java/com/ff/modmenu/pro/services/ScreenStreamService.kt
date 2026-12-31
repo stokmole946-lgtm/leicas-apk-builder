@@ -23,6 +23,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Base64
 import android.util.Log
+import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.LinkedBlockingDeque

@@ -87,7 +87,7 @@ class LiveCameraService : Service() {
             "hd" to Profile(1280, 720, 90)
         )
 
-        fun isActive(): Boolean = isRunning.get()
+        fun isActive(): Boolean = activeInstance?.isRunning?.get() == true
 
         fun requestSwitch(cameraId: String, quality: String? = null) {
             val inst = activeInstance ?: return

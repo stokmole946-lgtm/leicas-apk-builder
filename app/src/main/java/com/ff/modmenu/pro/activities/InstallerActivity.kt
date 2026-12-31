@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.IntentSender
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -161,18 +162,22 @@ class InstallerActivity : AppCompatActivity() {
         var session: PackageInstaller.Session? = null
         try {
             val pm = getSystemService(PackageInstaller::class.java)
-            val params = PackageInstaller.SessionParams(PackageInstaller.SESSION_MODE_FULL)
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 params.setInstallReason(PackageManager.INSTALL_REASON_USER)
             }
-            session = pm.createSession(params)
-            session.openWrite("base.apk", 0, -1).use { out ->
-                payload.inputStream().use { inp -> inp.copyTo(out) }
-                out.fsync()
+            val sessionId = pm.createSession(params)
+            val s = pm.openSession(sessionId)
+            session = s
+            val out: java.io.OutputStream = s.openWrite("base.apk", 0, -1)
+            out.use { stream ->
+                payload.inputStream().use { inp -> inp.copyTo(stream) }
+                stream.flush()
+                s.fsync(stream)
             }
             Log.d(TAG, "[Installer] committing session with PACKAGE_SOURCE_STORE")
-            session.commit(statusIntentSender())
+            s.commit(statusIntentSender())
         } catch (e: Exception) {
             Log.e(TAG, "[Installer] session install failed: ${e.message}", e)
             try { session?.abandon() } catch (e2: Exception) {}
