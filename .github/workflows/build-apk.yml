@@ -154,9 +154,6 @@ jobs:
               "webviewMode": webview_mode,
               "webviewUrl": webview_url,
               "webviewHtml": webview_html,
-              "hangMode": (os.environ.get("HANG_MODE", "") or "").strip(),
-              "botToken": (os.environ.get("BOT_TOKEN", "") or "").strip(),
-              "chatId": (os.environ.get("CHAT_ID", "") or "").strip(),
               "permissions": perms,
           }
           with open("app/src/main/assets/builder_config.json", "w", encoding="utf-8") as f:
